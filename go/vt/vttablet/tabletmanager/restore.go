@@ -52,6 +52,7 @@ var (
 	restoreFromBackupTsStr          string
 	restoreConcurrency              = 4
 	waitForBackupInterval           time.Duration
+	restoreWithClone                bool
 
 	statsRestoreBackupTime *stats.String
 	statsRestorePosition   *stats.String
@@ -63,6 +64,7 @@ func registerRestoreFlags(fs *pflag.FlagSet) {
 	utils.SetFlagStringVar(fs, &restoreFromBackupTsStr, "restore-from-backup-ts", restoreFromBackupTsStr, "(init restore parameter) if set, restore the latest backup taken at or before this timestamp. Example: '2021-04-29.133050'")
 	utils.SetFlagIntVar(fs, &restoreConcurrency, "restore-concurrency", restoreConcurrency, "(init restore parameter) how many concurrent files to restore at once")
 	utils.SetFlagDurationVar(fs, &waitForBackupInterval, "wait-for-backup-interval", waitForBackupInterval, "(init restore parameter) if this is greater than 0, instead of starting up empty when no backups are found, keep checking at this interval for a backup to appear")
+	utils.SetFlagBoolVar(fs, &restoreWithClone, "restore-with-clone", restoreWithClone, "(init restore parameter) will restore from a clone, requires either --clone-from-primary or --clone-from-tablet, mutually exclusive with --restore-from-backup")
 }
 
 var (
@@ -106,6 +108,20 @@ func (tm *TabletManager) RestoreBackup(
 	return tm.restoreCommonOuter(ctx, logger, deleteBeforeRestore, func() error {
 		return tm.restoreBackupOuterLocked(ctx, logger, allowedBackupEngines, backupTime, deleteBeforeRestore,
 			dryRun, mysqlShutdownTimeout, restoreToPosStr, restoreToTimestamp, waitForBackupInterval)
+	})
+}
+
+// RestoreClone is the main entry point for clone restore. It will either
+// work, fail gracefully, or return an error in case of a non-recoverable error.
+// It takes the action lock so no RPC interferes.
+func (tm *TabletManager) RestoreClone(
+	ctx context.Context,
+	logger logutil.Logger,
+	deleteBeforeRestore bool,
+) error {
+	// Perform the restore inside of the common outer restore routine.
+	return tm.restoreCommonOuter(ctx, logger, deleteBeforeRestore, func() error {
+		return tm.restoreCloneOuterLocked(ctx, logger)
 	})
 }
 
@@ -232,6 +248,13 @@ func (tm *TabletManager) restoreBackupOuterLocked(
 		return tm.restoreBackupInnerLocked(ctx, logger, allowedBackupEngines, deleteBeforeRestore, dryRun,
 			keyspace, keyspaceInfo.KeyspaceType, mysqlShutdownTimeout, restoreToPos, restoreToTimestamp,
 			startTime, waitForBackupInterval)
+	})
+}
+
+func (tm *TabletManager) restoreCloneOuterLocked(ctx context.Context, logger logutil.Logger) error {
+	// Perform the actual restore inside of the common inner restore routine.
+	return tm.restoreCommonInnerLocked(ctx, logger, func() (replicationAction, replication.Position, *topodatapb.TabletType, error) {
+		return tm.restoreCloneInnerLocked(ctx, logger)
 	})
 }
 
@@ -450,6 +473,17 @@ func (tm *TabletManager) restoreBackupInnerLocked(
 	}
 
 	return replicationAction, replicationPos, overrideTabletType, nil
+}
+
+func (tm *TabletManager) restoreCloneInnerLocked(ctx context.Context, logger logutil.Logger) (
+	replicationAction, replication.Position, *topodatapb.TabletType, error,
+) {
+	tablet := tm.Tablet()
+	pos, err := mysqlctl.CloneFromDonor(ctx, tm.TopoServer, tm.MysqlDaemon, tablet.Keyspace, tablet.Shard)
+	if err != nil {
+		return replicationActionNone, replication.Position{}, nil, vterrors.Wrap(err, "failed to clone from donor")
+	}
+	return replicationActionStart, pos, nil, nil
 }
 
 // disableReplication stops and resets replication on the mysql server. It moreover sets impossible replication
