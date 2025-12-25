@@ -255,8 +255,10 @@ func (tm *TabletManager) restoreBackupOuterLocked(
 
 func (tm *TabletManager) restoreCloneOuterLocked(ctx context.Context, logger logutil.Logger) error {
 	// Perform the actual restore inside of the common inner restore routine.
-	return tm.restoreCommonInnerLocked(ctx, logger, func() (replicationAction, replication.Position, *topodatapb.TabletType, error) {
-		return tm.restoreCloneInnerLocked(ctx, logger)
+	return tm.restoreCommonInnerLocked(ctx, logger, func(nextTabletType topodatapb.TabletType) (
+		topodatapb.TabletType, replicationCommand, error,
+	) {
+		return tm.restoreCloneInnerLocked(ctx, logger, nextTabletType)
 	})
 }
 
@@ -485,15 +487,24 @@ func (tm *TabletManager) restoreBackupInnerLocked(
 	return nextTabletType, replCmd, nil
 }
 
-func (tm *TabletManager) restoreCloneInnerLocked(ctx context.Context, logger logutil.Logger) (
-	replicationAction, replication.Position, *topodatapb.TabletType, error,
+func (tm *TabletManager) restoreCloneInnerLocked(ctx context.Context, logger logutil.Logger, nextTabletType topodatapb.TabletType) (
+	topodatapb.TabletType, replicationCommand, error,
 ) {
+	// Prepare return values.
+	var (
+		// nextTabletType is already a function argument which we'll return as-is, without modifications.
+		replCmd = replicationCommand{
+			action: replicationActionStart,
+		}
+		err error
+	)
+
 	tablet := tm.Tablet()
-	pos, err := mysqlctl.CloneFromDonor(ctx, tm.TopoServer, tm.MysqlDaemon, tablet.Keyspace, tablet.Shard)
+	replCmd.position, err = mysqlctl.CloneFromDonor(ctx, tm.TopoServer, tm.MysqlDaemon, tablet.Keyspace, tablet.Shard)
 	if err != nil {
-		return replicationActionNone, replication.Position{}, nil, vterrors.Wrap(err, "failed to clone from donor")
+		return nextTabletType, replCmd, vterrors.Wrap(err, "failed to clone from donor")
 	}
-	return replicationActionStart, pos, nil, nil
+	return nextTabletType, replCmd, nil
 }
 
 // disableReplication stops and resets replication on the mysql server. It moreover sets impossible replication
