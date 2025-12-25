@@ -17,6 +17,7 @@ limitations under the License.
 package clone
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -266,7 +267,7 @@ func clonePluginAvailable(t *testing.T, tablet *cluster.Vttablet) bool {
 // parseVersionFromRow parses MySQL version from a result row
 func parseVersionFromRow(row []sqltypes.Value) (int, int, int, error) {
 	if len(row) == 0 {
-		return 0, 0, 0, fmt.Errorf("empty row")
+		return 0, 0, 0, errors.New("empty row")
 	}
 
 	versionStr := row[0].ToString()

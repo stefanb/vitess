@@ -147,7 +147,7 @@ func verifyReplicationTopology(t *testing.T, tablet *cluster.Vttablet) {
 	require.NotEmpty(t, qr.Rows, "Replica status is empty - not replicating")
 
 	// Find column indices.
-	var ioRunningIdx, sqlRunningIdx int = -1, -1
+	var ioRunningIdx, sqlRunningIdx = -1, -1
 	for i, field := range qr.Fields {
 		switch field.Name {
 		case "Replica_IO_Running":
